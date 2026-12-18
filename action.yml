@@ -1,0 +1,54 @@
+name: Build the Sensume doc index
+description: >-
+  Builds index.json and index-<n>.json from the issues of a Sensume data repository and commits what changed, so
+  signed-out readers of the docs need no GitHub API quota.
+author: Sensume
+
+inputs:
+  shard-size:
+    description: Docs per index-<n>.json file (default 100 when empty).
+    required: false
+    default: ''
+  force:
+    description: Set to "true" to allow the index to shrink by more than half (the guard refuses that by default).
+    required: false
+    default: 'false'
+  token:
+    description: Token that can read issues and labels (a workflow's github.token is enough).
+    required: false
+    default: ${{ github.token }}
+  commit:
+    description: Set to "false" to only build the files and not commit or push them.
+    required: false
+    default: 'true'
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+    - name: Build the index files
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.token }}
+        SHARD_SIZE: ${{ inputs.shard-size }}
+        FORCE: ${{ inputs.force }}
+      run: |
+        args=("$GITHUB_REPOSITORY" "$GITHUB_WORKSPACE")
+        [ -n "$SHARD_SIZE" ] && args+=("$SHARD_SIZE")
+        [ "$FORCE" = "true" ] && args+=(--force)
+        node "${{ github.action_path }}/scripts/build-index.ts" "${args[@]}"
+    - name: Commit what changed
+      if: inputs.commit == 'true'
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      run: |
+        git config user.name 'github-actions[bot]'
+        git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+        git add index.json 'index-*.json'
+        git diff --cached --quiet && exit 0
+        git commit -m 'chore: rebuild index'
+        # the app may have committed a document meanwhile
+        git pull --rebase --autostash
+        git push
